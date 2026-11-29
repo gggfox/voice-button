@@ -1,0 +1,5 @@
+{
+  "name": "voice-button",
+  "owner": { "name": "gggfox" },
+  "plugins": [{ "name": "voice-button", "source": "./" }]
+}
