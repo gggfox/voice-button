@@ -428,6 +428,32 @@ test('Text mode stops voice, tells the agent, and denies converse until Start vo
   expect((await $.tool.call({ tool: CONVERSE, message: 'hi' })).deny).toBeUndefined()
   await ui.unmount()
 })
+test('Stop voice cuts speech, tells the agent, and denies converse until Start voice', async ($, on) => {
+  const { ran, released } = setup(on, { me: 'A' })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  playHelper(on)
+  const submitted: string[] = []
+  on('prompt.submit', (_, e) => {
+    submitted.push(e.text)
+    return { text: '' } as never
+  })
+  on('tool.call', () => ({ result: 'spoke', text: 'spoke' }))
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'voice' })
+  released.length = 0
+  await ui.press({ key: 'voice' })
+  expect(released).toContainEqual(['voicemode', 'control', 'stop'])
+  expect(submitted[0]).toMatch(/Do not call converse/)
+  expect((await $.tool.call({ tool: CONVERSE, message: 'hi' })).deny).toMatch(/clicked Stop voice/)
+  ran.length = 0
+  await $.turn.complete(END)
+  expect(ran).toEqual([])
+
+  await ui.press({ key: 'voice' })
+  expect((await $.tool.call({ tool: CONVERSE, message: 'hi' })).deny).toBeUndefined()
+  await ui.unmount()
+})
 const conch = (session: string, agent = 'Code') =>
   JSON.stringify({ session_id: session, agent, project_path: '/x/proj' })
 
