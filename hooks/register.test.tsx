@@ -24,7 +24,7 @@ const END = { turnId: 't1', answer: 'ok', reason: 'answer', isAborted: false, du
 // Make a test session: its id, an optional lock file, and a record of the commands that ran.
 const setup = (
   on: On,
-  options: { me: string; owner?: string; lock?: string; env?: Record<string, string>; files?: Map<string, string> },
+  options: { me: string; owner?: string; lock?: string; env?: Record<string, string>; files?: Map<string, string>; replayFails?: boolean },
 ) => {
   const clock = mock.clock(on)
   // The shared store. Tests change it to play another session.
@@ -53,7 +53,7 @@ const setup = (
   )
   on('process.run', (_, e) => {
     released.push([...e.argv])
-    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: options.replayFails && e.argv[2] === 'skip-back' ? 1 : 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.run', (_, e) => {
     ran.push(e.command)
@@ -427,4 +427,86 @@ test('Text mode stops voice, tells the agent, and denies converse until Start vo
   expect(ran).toEqual(['voicemode:converse'])
   expect((await $.tool.call({ tool: CONVERSE, message: 'hi' })).deny).toBeUndefined()
   await ui.unmount()
+})
+const conch = (session: string, agent = 'Code') =>
+  JSON.stringify({ session_id: session, agent, project_path: '/x/proj' })
+
+test('the Repeat button replays the last reply', async ($, on) => {
+  const { released } = setup(on, { me: 'A' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'repeat' })
+  expect(released).toEqual([['voicemode', 'control', 'skip-back']])
+  await ui.unmount()
+})
+
+test('the Repeat button speaks the logged reply when the replay fails', async ($, on) => {
+  const day = new Date(1_700_000_000_000).toISOString().slice(0, 10)
+  const log = [
+    JSON.stringify({ type: 'tts', text: 'old reply' }),
+    JSON.stringify({ type: 'stt', text: 'user words' }),
+    JSON.stringify({ type: 'tts', text: 'last reply' }),
+    'broken line',
+    '',
+  ].join('\n')
+  const { released, clock } = setup(on, {
+    me: 'A',
+    replayFails: true,
+    files: new Map([[`/home/.voicemode/logs/conversations/exchanges_${day}.jsonl`, log]]),
+  })
+  clock.set?.(1_700_000_000_000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'repeat' })
+  expect(released.at(-1)).toEqual(['voicemode', 'converse', '--skip-stt', '-m', 'last reply'])
+  await ui.unmount()
+})
+
+test('the Make it visual button submits a prompt', async ($, on) => {
+  setup(on, { me: 'A' })
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+    return { text: e.text }
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'visual' })
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/diagram or other visual/)
+  await ui.unmount()
+})
+
+test('the owner chip shows the holder name and a press takes the voice channel', async ($, on) => {
+  const { ran, released } = setup(on, {
+    me: 'A',
+    files: new Map([['/home/.voicemode/conch', conch('B', 'Other')]]),
+  })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  expect((await ui.find({ type: 'Button', key: 'owner' }))?.text).toMatch(/Other/)
+  expect((await ui.find({ type: 'Button', key: 'owner' }))?.text).not.toMatch(/\bB\b/)
+
+  await ui.press({ key: 'owner' })
+  expect(released).toContainEqual(['voicemode', 'conch', 'release'])
+  expect(ran).toEqual(['voicemode:converse'])
+  await ui.unmount()
+})
+
+test('the owner chip does nothing when this session holds the channel', async ($, on) => {
+  const { ran } = setup(on, { me: 'A', files: new Map([['/home/.voicemode/conch', conch('A')]]) })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  expect((await ui.find({ type: 'Button', key: 'owner' }))?.text).toMatch(/this session/)
+  await ui.press({ key: 'owner' })
+  expect(ran).toEqual([])
+  await ui.unmount()
+})
+
+test('the owner chip is hidden when no session holds the channel', async ($, on) => {
+  setup(on, { me: 'A' })
+  const bare = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await bare.find({ type: 'Button', key: 'owner' })).toBeUndefined()
+  await bare.unmount()
 })
