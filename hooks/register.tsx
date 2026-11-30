@@ -352,8 +352,8 @@ export const register: Register = on => {
     const isOn = current.isOn && !(await isTaken($))
     const speed = (await readSpeed($)) ?? 1
 
-    // Hide the row during a survey. Hide it during a turn unless voice is on.
-    if (e.props.hasSurvey || (e.props.isWorking && !isOn)) {
+    // Hide the row only during a survey. Keep it during a turn, so that Start voice stays available after Stop voice.
+    if (e.props.hasSurvey) {
       return next(e)
     }
 
