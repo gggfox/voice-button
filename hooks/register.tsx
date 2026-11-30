@@ -1,7 +1,12 @@
 import { atom, read, update } from 'claude-code'
-import type { Hook, Register } from 'claude-code'
+import type { Register } from 'claude-code'
 
 import type { VoiceButtonState } from '../types'
+import type { Ctx } from './ctx'
+import { setEnvLine } from './envfile'
+import { type Lang, langSwitch, readLang, withVoice, writeLang } from './language'
+import { STATUS_MS, readStatus, statusDot } from './status'
+import { TEXT_MODE_DENY, TEXT_MODE_PROMPT, textModeControl } from './textmode'
 
 // The slash command to run, without its slash.
 const COMMAND = 'voicemode:converse'
@@ -28,7 +33,6 @@ const SPEED_STEP = 0.25
 const SPEED_KEY = 'speed'
 // VoiceMode reads this variable at server start. The mod also sends the speed on each converse call.
 const SPEED_VAR = 'VOICEMODE_TTS_SPEED'
-const ENV_FILE = '.voicemode/voicemode.env'
 
 type Owner = { sessionId: string; at: number }
 
@@ -53,9 +57,6 @@ const heardSpeech = (value: unknown) => {
 
 // True when the person asks to stop voice mode.
 const asksToStop = (words: string) => /\b(stop|pause|get back to you|talk later)\b/i.test(words)
-
-// The `$` object that a hook receives.
-type Ctx = Parameters<Hook<'turn.complete'>>[0]
 
 // The session that owns the voice channel now. Undefined when nobody owns it.
 const readOwner = async ($: Ctx): Promise<Owner | undefined> => {
@@ -101,17 +102,7 @@ const writeSpeed = async ($: Ctx, speed: number) => {
   await $.store.set(SPEED_KEY, speed)
   await update($, state, s => ({ ...s, speed }))
 
-  try {
-    const path = `${await $.env.get('HOME')}/${ENV_FILE}`
-    const line = `${SPEED_VAR}=${speed}`
-    const text = await $.fs.read(path).catch(() => '')
-    const pattern = new RegExp(`^\\s*#?\\s*${SPEED_VAR}=.*$`, 'm')
-    const next = pattern.test(text) ? text.replace(pattern, line) : `${text.replace(/\n*$/, '\n')}${line}\n`
-
-    await $.fs.write(path, next)
-  } catch {
-    // The config file is not writable. The converse hook still sets the speed.
-  }
+  await setEnvLine($, SPEED_VAR, speed)
 }
 
 // Clear the VoiceMode lock when another Claude session holds it.
@@ -205,22 +196,34 @@ const startHelper = async ($: Ctx) => {
 // The timer that watches the owner. One timer for each session.
 let watch: { cancel: () => void } | undefined
 
+let statusTimer: { cancel: () => void } | undefined
+
 const stopWatch = () => {
   watch?.cancel()
   watch = undefined
+  statusTimer?.cancel()
+  statusTimer = undefined
   stopHelper()
 }
 
 // Turn voice off in this session. The owner also gives up the voice channel.
 const turnOff = async ($: Ctx) => {
   stopWatch()
-  await update($, state, () => ({ isOn: false, idle: 0 }))
+  await update($, state, s => ({ ...s, isOn: false, idle: 0, status: 'idle' as const }))
   await unclaim($)
 }
 
 // Check the owner each period. If another session took over, turn voice off here.
 const startWatch = ($: Ctx) => {
   void startHelper($)
+
+  statusTimer ??= $.clock.every(STATUS_MS, async () => {
+    const status = await readStatus($)
+
+    if (status && status !== (await read($, state)).status) {
+      await update($, state, s => ({ ...s, status }))
+    }
+  })
 
   if (watch) {
     return
@@ -229,7 +232,7 @@ const startWatch = ($: Ctx) => {
   watch = $.clock.every(WATCH_MS, async () => {
     if (await isTaken($)) {
       stopWatch()
-      await update($, state, () => ({ isOn: false, idle: 0 }))
+      await update($, state, s => ({ ...s, isOn: false, idle: 0, status: 'idle' as const }))
       $.ui.toast('Voice mode stopped: another session took the voice channel.')
     }
   })
@@ -259,6 +262,12 @@ export const register: Register = on => {
       return next(e)
     }
 
+    if ((await read($, state)).isText) {
+      return { deny: TEXT_MODE_DENY }
+    }
+
+    e = withVoice(e, await readLang($))
+
     // Add the chosen speed when the call has no speed of its own.
     const chosen = await readSpeed($)
 
@@ -268,7 +277,7 @@ export const register: Register = on => {
 
     if (await isTaken($)) {
       // Another session owns the voice channel. This session must not use the microphone.
-      await update($, state, () => ({ isOn: false, idle: 0 }))
+      await update($, state, s => ({ ...s, isOn: false, idle: 0, status: 'idle' as const }))
       stopWatch()
 
       return {
@@ -325,7 +334,7 @@ export const register: Register = on => {
 
     if (await isTaken($)) {
       // Another session took over: do not restart.
-      await update($, state, () => ({ isOn: false, idle: 0 }))
+      await update($, state, s => ({ ...s, isOn: false, idle: 0, status: 'idle' as const }))
       stopWatch()
 
       return answer
@@ -351,6 +360,7 @@ export const register: Register = on => {
     const current = await read($, state)
     const isOn = current.isOn && !(await isTaken($))
     const speed = (await readSpeed($)) ?? 1
+    const lang = (await readLang($)) ?? 'en'
 
     // Hide the row only during a survey. Keep it during a turn, so that Start voice stays available after Stop voice.
     if (e.props.hasSurvey) {
@@ -361,6 +371,7 @@ export const register: Register = on => {
 
     return (
       <Box key="bar" alignItems="center" gap="lg" paddingX="sm">
+        {statusDot($.ui.resolve(e), isOn ? (current.status ?? 'thinking') : 'idle')}
         <Box key="voice-group" alignItems="center">
           <Button
             key="voice"
@@ -377,7 +388,7 @@ export const register: Register = on => {
               // Take over: this session becomes the owner and gets the voice channel.
               await claim($)
               await freeFloor($)
-              await update($, state, () => ({ isOn: true, idle: 0 }))
+              await update($, state, s => ({ ...s, isOn: true, idle: 0, isText: false, status: 'thinking' as const }))
               startWatch($)
               // This runs the command as if the person typed it.
               void $.command.run({ command: COMMAND })
@@ -406,6 +417,11 @@ export const register: Register = on => {
             onPress={async () => writeSpeed($, clampSpeed(((await readSpeed($)) ?? 1) + SPEED_STEP))}
           />
         </Box>
+        {langSwitch($.ui.resolve(e), lang, async code => {
+          await writeLang($, code as Lang, async chosen => {
+            await update($, state, s => ({ ...s, lang: chosen }))
+          })
+        })}
         {isOn && (
           <Box key="skip-group" alignItems="center">
             <Button
@@ -419,6 +435,11 @@ export const register: Register = on => {
             />
           </Box>
         )}
+        {textModeControl($.ui.resolve(e), isOn, current.isText === true, async () => {
+          await turnOff($)
+          await update($, state, s => ({ ...s, isText: true }))
+          void $.prompt.submit({ text: TEXT_MODE_PROMPT })
+        })}
       </Box>
     )
   })
