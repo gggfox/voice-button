@@ -24,7 +24,7 @@ const END = { turnId: 't1', answer: 'ok', reason: 'answer', isAborted: false, du
 // Make a test session: its id, an optional lock file, and a record of the commands that ran.
 const setup = (
   on: On,
-  options: { me: string; owner?: string; lock?: string; env?: Record<string, string> },
+  options: { me: string; owner?: string; lock?: string; env?: Record<string, string>; files?: Map<string, string> },
 ) => {
   const clock = mock.clock(on)
   // The shared store. Tests change it to play another session.
@@ -44,8 +44,10 @@ const setup = (
   const ran: string[] = []
   const released: string[][] = []
   on('session.id', () => ({ value: options.me }))
-  on('fs.read', () =>
-    options.lock === undefined
+  on('fs.read', (_, e) =>
+    options.files?.has(e.path)
+      ? { value: options.files.get(e.path)! }
+      : options.lock === undefined
       ? { deny: 'no file' }
       : { value: JSON.stringify({ session_id: options.lock }) },
   )
@@ -175,6 +177,38 @@ test('a converse call from a session that is not the owner is denied', async ($,
   const result = await $.tool.call({ tool: 'mcp__plugin_voicemode_voicemode__converse', message: 'hi' })
 
   expect(result.deny ?? result.text).toMatch(/another session took the voice channel/)
+})
+
+test('speed buttons change the speed and the config file, and converse gets the speed', async ($, on) => {
+  const files = new Map<string, string>([['/home/.voicemode/voicemode.env', '# VOICEMODE_TTS_SPEED=1.0\nOTHER=1\n']])
+  const { store } = setup(on, { me: 'A', files })
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  const seen: unknown[] = []
+  on('tool.call', (_, e) => {
+    seen.push((e as Record<string, unknown>).speed)
+    return { result: 'spoke', text: 'spoke' }
+  })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Button', key: 'speed' }))?.text).toBe('1x')
+  await ui.press({ key: 'faster' })
+  await ui.press({ key: 'faster' })
+  expect(store.get('speed')).toBe(1.5)
+  expect((await ui.find({ type: 'Button', key: 'speed' }))?.text).toBe('1.5x')
+  expect(files.get('/home/.voicemode/voicemode.env')).toBe('VOICEMODE_TTS_SPEED=1.5\nOTHER=1\n')
+
+  await $.tool.call({ tool: 'mcp__plugin_voicemode_voicemode__converse', message: 'hi' })
+  await $.tool.call({ tool: 'mcp__plugin_voicemode_voicemode__converse', message: 'hi', speed: 2 })
+  expect(seen).toEqual([1.5, 2])
+
+  for (let i = 0; i < 20; i += 1) await ui.press({ key: 'slower' })
+  expect(store.get('speed')).toBe(0.25)
+  await ui.press({ key: 'speed' })
+  expect(store.get('speed')).toBe(1)
+  await ui.unmount()
 })
 
 // Play the barge-in helper: record each spawn and each close. The fake helper writes a line each tick.
