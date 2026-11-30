@@ -18,12 +18,19 @@ const state = atom({ plugin: 'voice-button', key: 'voice' } as const, {
 // A tool name ends with this text for the VoiceMode tool.
 const isTool = (tool: string, name: string) => tool.endsWith(`voicemode__${name}`)
 
-// True when the converse result says that the person did not speak.
-const isSilent = (value: unknown) => {
-  const text = typeof value === 'string' ? value : JSON.stringify(value ?? '')
+const asText = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value ?? ''))
 
-  return text.trim() === '' || /no speech|silence|timed? ?out/i.test(text)
+// The words the person said, from a converse result. Undefined when the person did not speak.
+// A speak-only call has no "Voice response:" part, so it does not count as speech.
+const heardSpeech = (value: unknown) => {
+  const match = /Voice response:\s*([\s\S]*?)\s*\(STT:/i.exec(asText(value))
+  const words = match?.[1]?.replace(/\[BLANK_AUDIO\]/gi, '').trim()
+
+  return words ? words : undefined
 }
+
+// True when the person asks to stop voice mode.
+const asksToStop = (words: string) => /\b(stop|pause|get back to you|talk later)\b/i.test(words)
 
 export const register: Register = on => {
   // A converse call turns voice on. A pause call turns it off.
@@ -45,8 +52,13 @@ export const register: Register = on => {
     await update($, state, s => ({ ...s, isOn: true }))
     const answer = await next(e)
 
-    // Speech heard: the loop guard starts again.
-    if (answer.deny === undefined && !isSilent(answer.result ?? answer.text)) {
+    const words = answer.deny === undefined ? heardSpeech(answer.result ?? answer.text) : undefined
+
+    if (words && asksToStop(words)) {
+      // The person asked to stop: no more auto-restart.
+      await update($, state, () => ({ isOn: false, idle: 0 }))
+    } else if (words) {
+      // Speech heard: the loop guard starts again.
       await update($, state, s => ({ ...s, idle: 0 }))
     }
 
