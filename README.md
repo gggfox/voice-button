@@ -30,6 +30,70 @@ In the desktop app, `/plugin` does not run. Use this procedure:
 2. Speak. When a turn ends, the mod runs the command again, so Claude keeps listening.
 3. Click "⏹ Stop voice" to stop.
 
+## Barge-in (interrupt by voice)
+
+VoiceMode has no barge-in of its own. You must wait until a message ends. This mod adds it.
+
+How it works:
+
+1. When voice mode is on, the mod starts a helper program: `bargein/bargein.py`.
+2. The helper reads the VoiceMode event log, `~/.voicemode/logs/events/`. It knows that VoiceMode speaks between the events `TTS_PLAYBACK_START` and `TTS_PLAYBACK_END`.
+3. Only while VoiceMode speaks, the helper opens the default microphone (16 kHz, mono).
+4. The helper checks each 30 ms frame with a WebRTC voice activity detector (VAD). The frame must also pass a volume gate of -38 dBFS. The gate ignores quiet echo.
+5. After 300 ms of continuous speech, the helper sends `skip_forward` to `~/.voicemode/control.sock`. This is the same command as `voicemode control skip-forward`.
+6. VoiceMode cuts its speech and starts to listen. The helper sends one command for each message, then waits for the next message.
+
+Only one helper runs on the computer. The helper takes the lock file `~/.voicemode/bargein.lock`. It stops when voice turns off, when another session takes the voice channel, when the session ends, and when the parent process ends. It writes a log to `~/.voicemode/logs/bargein.log`.
+
+### Set up
+
+1. Add this line to `~/.voicemode/voicemode.env`:
+
+   ```
+   VOICEMODE_CONTROL_CHANNEL_ENABLED=true
+   ```
+
+2. Reconnect the VoiceMode server (`/mcp`) or restart the session. The server reads the setting only at start.
+3. The helper needs the Python packages `sounddevice` and `webrtcvad`. The VoiceMode tool environment already has them, and the mod uses it. If it does not, `bargein/run.sh` runs `uv run --script`, and `uv` installs the packages at the first start.
+4. Allow microphone access to your terminal or to Claude when macOS asks.
+
+### Skip button
+
+While voice is on, the row shows a "⏭ Skip" button. It runs `voicemode control skip-forward`. Use it when automatic barge-in does not work. During a listen turn, it ends your recording early.
+
+### Limits
+
+- Echo: with speakers, the microphone hears VoiceMode. The helper can then cut the speech by mistake. Use headphones. If you must use speakers, raise the gate: `BARGEIN_GATE_DB=-30`.
+- Bluetooth: a Bluetooth headset (for example AirPods) gives a low-quality microphone. The first words can be lost, and the sound can change when the microphone opens.
+- The helper needs the event log. If VoiceMode changes the log, barge-in stops. The Skip button still works.
+- Your words that start the barge-in can be cut from the next recording. Speak again if VoiceMode misses them.
+
+### Settings
+
+Set these environment variables before you start Claude Code.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VOICE_BUTTON_BARGEIN` | on | Set to `0`, `off` or `false` to turn barge-in off. |
+| `BARGEIN_GATE_DB` | `-38` | Minimum level of a speech frame, in dBFS. |
+| `BARGEIN_MIN_SPEECH_MS` | `300` | Continuous speech needed to trigger. |
+| `BARGEIN_VAD` | `3` | VAD aggressiveness, 0 to 3. |
+
+### How to turn it off
+
+1. Set `VOICE_BUTTON_BARGEIN=off` and restart Claude Code. The mod does not start the helper.
+2. Or remove `VOICEMODE_CONTROL_CHANNEL_ENABLED=true` from `~/.voicemode/voicemode.env` and reconnect VoiceMode.
+
+### Tests
+
+Run the helper tests with the VoiceMode Python:
+
+```
+~/.local/share/uv/tools/voice-mode/bin/python -m unittest discover -s bargein
+```
+
+The tests use no microphone. The speech test uses the macOS `say` command.
+
 ## Take over from another session
 
 Only one session uses the microphone. When you click "🎙 Start voice" in session B while session A runs voice mode, session B takes over.
@@ -47,6 +111,7 @@ A `converse` call that already listens in session A ends by itself at its own ti
 - Voice mode turns off when you interrupt a turn.
 - Voice mode turns off after two restarts with no speech heard.
 - The mod does not restart for subagent turns.
+- The barge-in helper stops in each of these cases.
 
 ## License
 

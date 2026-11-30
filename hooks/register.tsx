@@ -17,6 +17,10 @@ const WATCH_MS = 2000
 // The VoiceMode lock file, relative to the home folder.
 const CONCH_FILE = '.voicemode/conch'
 
+// To turn barge-in off, set the environment variable VOICE_BUTTON_BARGEIN to 0, off or false.
+// The barge-in helper, relative to the plugin folder.
+const BARGEIN_SCRIPT = 'bargein/run.sh'
+
 type Owner = { sessionId: string; at: number }
 
 const state = atom({ plugin: 'voice-button', key: 'voice' } as const, {
@@ -87,12 +91,86 @@ const freeFloor = async ($: Ctx) => {
   }
 }
 
+// The barge-in helper of this session. At most one helper runs in a session.
+// The helper also takes a lock file, so only one helper runs on the computer.
+let helper: { stop: () => void } | undefined
+
+// Stop the helper. The helper ends at once on SIGTERM.
+const stopHelper = () => {
+  helper?.stop()
+  helper = undefined
+}
+
+// Start the helper. It listens to the microphone only while VoiceMode speaks.
+// A failure here never stops voice mode: barge-in is an extra feature.
+const startHelper = async ($: Ctx) => {
+  if (helper) {
+    return
+  }
+
+  try {
+    const setting = ((await $.env.get('VOICE_BUTTON_BARGEIN')) ?? '').toLowerCase()
+
+    if (['0', 'off', 'false', 'no'].includes(setting)) {
+      return
+    }
+
+    const root = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
+
+    if (!root) {
+      return
+    }
+
+    const child = $.process.spawn({ argv: ['sh', `${root}/${BARGEIN_SCRIPT}`] })
+    let isStopped = false
+
+    // A second call to start can come while the first one awaits: keep the first helper.
+    if (helper) {
+      void child.return(undefined as never).catch(() => {})
+
+      return
+    }
+
+    helper = {
+      stop: () => {
+        isStopped = true
+        void child.return(undefined as never).catch(() => {})
+      },
+    }
+    const mine = helper
+
+    // The helper writes one line each second. Each line lets a stop take effect at once.
+    void (async () => {
+      try {
+        for await (const piece of child) {
+          if (isStopped) {
+            break
+          }
+
+          if (piece.text.includes('mic-error')) {
+            $.ui.log('Barge-in: cannot open the microphone.', { to: 'debug' })
+          }
+        }
+      } catch {
+        // The helper could not start or it ended. Voice mode goes on without it.
+      } finally {
+        if (helper === mine) {
+          helper = undefined
+        }
+      }
+    })()
+  } catch {
+    // No helper: voice mode goes on without barge-in.
+  }
+}
+
 // The timer that watches the owner. One timer for each session.
 let watch: { cancel: () => void } | undefined
 
 const stopWatch = () => {
   watch?.cancel()
   watch = undefined
+  stopHelper()
 }
 
 // Turn voice off in this session. The owner also gives up the voice channel.
@@ -104,6 +182,8 @@ const turnOff = async ($: Ctx) => {
 
 // Check the owner each period. If another session took over, turn voice off here.
 const startWatch = ($: Ctx) => {
+  void startHelper($)
+
   if (watch) {
     return
   }
@@ -118,6 +198,13 @@ const startWatch = ($: Ctx) => {
 }
 
 export const register: Register = on => {
+  // The session ends: stop the helper.
+  on('session.end', async ($, e, next) => {
+    stopWatch()
+
+    return next(e)
+  })
+
   // A converse call turns voice on. A pause call turns it off.
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) {
@@ -247,6 +334,16 @@ export const register: Register = on => {
             void $.command.run({ command: COMMAND })
           }}
         />
+        {isOn && (
+          <Button
+            key="skip"
+            label="⏭ Skip"
+            onPress={async () => {
+              // Cut the speech now. VoiceMode starts to listen. This is the manual barge-in.
+              await $.process.run(['voicemode', 'control', 'skip-forward']).catch(() => {})
+            }}
+          />
+        )}
       </Box>
     )
   })
