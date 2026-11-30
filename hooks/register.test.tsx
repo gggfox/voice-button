@@ -16,12 +16,15 @@ const BAND = {
   },
 } as const
 
+// The test host has the timer function. The mod types do not name it.
+declare const setTimeout: (run: (value?: unknown) => void, ms: number) => unknown
+
 const END = { turnId: 't1', answer: 'ok', reason: 'answer', isAborted: false, durationMs: 1 } as const
 
 // Make a test session: its id, an optional lock file, and a record of the commands that ran.
 const setup = (
   on: On,
-  options: { me: string; owner?: string; lock?: string },
+  options: { me: string; owner?: string; lock?: string; env?: Record<string, string> },
 ) => {
   const clock = mock.clock(on)
   // The shared store. Tests change it to play another session.
@@ -37,7 +40,7 @@ const setup = (
     store.delete(e.key)
     return { value: undefined }
   })
-  mock.env(on, { HOME: '/home' })
+  mock.env(on, { HOME: '/home', ...options.env })
   const ran: string[] = []
   const released: string[][] = []
   on('session.id', () => ({ value: options.me }))
@@ -172,4 +175,108 @@ test('a converse call from a session that is not the owner is denied', async ($,
   const result = await $.tool.call({ tool: 'mcp__plugin_voicemode_voicemode__converse', message: 'hi' })
 
   expect(result.deny ?? result.text).toMatch(/another session took the voice channel/)
+})
+
+// Play the barge-in helper: record each spawn and each close. The fake helper writes a line each tick.
+const playHelper = (on: On) => {
+  const spawned: string[][] = []
+  const state = { open: 0 }
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugin' } }))
+  on('process.spawn', async function* (_, e) {
+    spawned.push([...e.argv])
+    state.open += 1
+    try {
+      for (;;) {
+        yield { stream: 'stdout' as const, text: 'tick\n' }
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
+    } finally {
+      state.open -= 1
+    }
+  })
+
+  return { spawned, state }
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 40))
+
+test('barge-in helper starts with voice and stops with voice', async ($, on) => {
+  setup(on, { me: 'A' })
+  const { spawned, state } = playHelper(on)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await settle()
+  expect(spawned).toEqual([['sh', '/plugin/bargein/run.sh']])
+  expect(state.open).toBe(1)
+
+  // A second start does not make a second helper.
+  await $.turn.complete(END)
+  await settle()
+  expect(spawned.length).toBe(1)
+
+  await ui.press({ key: 'voice' })
+  await settle()
+  expect(state.open).toBe(0)
+  await ui.unmount()
+})
+
+test('barge-in helper stops when another session takes over', async ($, on) => {
+  const { clock, store } = setup(on, { me: 'A' })
+  const { state } = playHelper(on)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await settle()
+  expect(state.open).toBe(1)
+
+  store.set('owner', { sessionId: 'B', at: 2 })
+  await clock.advance(2500)
+  await settle()
+  expect(state.open).toBe(0)
+  await ui.unmount()
+})
+
+test('barge-in helper stops when the session ends', async ($, on) => {
+  setup(on, { me: 'A' })
+  const { state } = playHelper(on)
+  on('session.end', () => ({ sessionId: 'A' }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await settle()
+  expect(state.open).toBe(1)
+
+  await $.session.end({ reason: 'other' } as never)
+  await settle()
+  expect(state.open).toBe(0)
+  await ui.unmount()
+})
+
+test('the environment variable turns barge-in off', async ($, on) => {
+  setup(on, { me: 'A', env: { VOICE_BUTTON_BARGEIN: 'off' } })
+  const { spawned } = playHelper(on)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await settle()
+  expect(spawned).toEqual([])
+  await ui.unmount()
+})
+
+test('the Skip button shows while voice is on and cuts the speech', async ($, on) => {
+  const { released } = setup(on, { me: 'A' })
+  playHelper(on)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  expect(await ui.find({ type: 'Button', key: 'skip' })).toBeUndefined()
+  await ui.press({ key: 'voice' })
+  expect((await ui.find({ type: 'Button', key: 'skip' }))?.text).toMatch(/Skip/)
+
+  await ui.press({ key: 'skip' })
+  expect(released).toContainEqual(['voicemode', 'control', 'skip-forward'])
+
+  await ui.press({ key: 'voice' })
+  expect(await ui.find({ type: 'Button', key: 'skip' })).toBeUndefined()
+  await ui.unmount()
 })
