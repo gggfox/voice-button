@@ -71,7 +71,7 @@ export const statusDot = (ui: Ui, status: VoiceStatus) => {
   const { Box, Text } = ui
 
   return (
-    <Box key="status" alignItems="center" gap="xs">
+    <Box key="status" alignItems="center" gap="xs" flexShrink={0}>
       <Text color={COLORS[status]}>●</Text>
       <Text color={COLORS[status]}>{status}</Text>
     </Box>

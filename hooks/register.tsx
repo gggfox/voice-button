@@ -396,7 +396,7 @@ export const register: Register = on => {
     const me = await $.session.id()
 
     return (
-      <Box key="bar" alignItems="center" gap="lg" paddingX="sm">
+      <Box key="bar" alignItems="center" flexWrap="wrap" columnGap="sm" rowGap="xs" paddingX="sm">
         {statusDot($.ui.resolve(e), isOn ? (current.status ?? 'thinking') : 'idle')}
         <Box key="voice-group" alignItems="center">
           <Button

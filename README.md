@@ -168,7 +168,7 @@ The bar has three more controls.
 
 1. "🔁 Repeat" speaks the last reply again. It runs `voicemode control skip-back`. If that fails, it speaks the last `tts` text from `~/.voicemode/logs/conversations`.
 2. The owner chip shows the name of the session that holds the VoiceMode lock (`~/.voicemode/conch`). Press it to take the voice channel for this session. The chip is hidden when no session holds the lock.
-3. "🖼 Make it visual" sends a prompt to this session. The prompt asks for a diagram or visual of the current topic, shown as a file card or an Artifact.
+3. "🖼 Visual" sends a prompt to this session. The prompt asks for a diagram or visual of the current topic, shown as a file card or an Artifact.
 
 ### Limits
 
