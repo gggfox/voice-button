@@ -125,3 +125,40 @@ The bar shows three speed controls: "−", the speed (for example "1.5x"), and "
 2. Press the speed label to reset it to 1x.
 3. The mod adds the speed to each `converse` call that has no `speed` of its own. No restart is needed.
 4. The mod also writes `VOICEMODE_TTS_SPEED` to `~/.voicemode/voicemode.env`. VoiceMode reads it at the next server start.
+
+## Status dot
+
+The bar shows a dot and one word at the left. The mod reads the last event in `~/.voicemode/logs/events/`.
+
+| Word | Theme color | When |
+| --- | --- | --- |
+| listening | success | VoiceMode records your voice |
+| speaking | permission | VoiceMode plays speech |
+| thinking | warning | Speech heard, or the agent works |
+| idle | inactive | Voice is off |
+
+The event log has one stream for the computer. If another session uses VoiceMode, the dot shows that state.
+
+## Language switch
+
+The bar shows "EN" and "ES". The choice stays for all sessions.
+
+| Choice | TTS voice | Speech recognition |
+| --- | --- | --- |
+| EN | `af_bella` | `en` |
+| ES | `ef_dora` | `es` |
+
+1. The mod sets `voice` on each `converse` call. This applies at once.
+2. The mod writes `VOICEMODE_WHISPER_LANGUAGE` to `~/.voicemode/voicemode.env`. VoiceMode has no setting for each call, so this applies after the VoiceMode server restarts (`/mcp`).
+3. Before you choose a language, the mod does not change the voice or the recognition language.
+
+## Text mode
+
+While voice is on, the bar shows "⌨ Text mode". Stop voice and Text mode are different.
+
+| Button | What it does |
+| --- | --- |
+| Stop voice | Stops the automatic listen loop. The agent can still call `converse`, and that turns voice on again. |
+| Text mode | Does what Stop voice does. It also denies each `converse` call and tells the agent to reply in text. |
+
+Click "🎙 Start voice" to leave Text mode.

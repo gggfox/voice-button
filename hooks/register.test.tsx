@@ -321,10 +321,110 @@ test('the row stays during a turn after Stop voice', async ($, on) => {
 
   const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, isWorking: true }, surface: 'desktop' })
 
-  // Start and then stop while a turn runs: the row and the Start button stay.
   await ui.press({ key: 'voice' })
   expect((await ui.find({ type: 'Button', key: 'voice' }))?.text).toMatch(/Stop voice/)
   await ui.press({ key: 'voice' })
   expect((await ui.find({ type: 'Button', key: 'voice' }))?.text).toMatch(/Start voice/)
+  await ui.unmount()
+})
+
+const CONVERSE = 'mcp__plugin_voicemode_voicemode__converse'
+const EVENTS = '/home/.voicemode/logs/events/voicemode_events_2026-11-30.jsonl'
+const log = (...types: string[]) => types.map(event_type => JSON.stringify({ event_type })).join('\n') + '\n'
+
+const playEvents = (on: On, files: Map<string, string>) => {
+  on('fs.list', () => ({ value: [{ name: 'voicemode_events_2026-11-30.jsonl', kind: 'file', size: 1, mtimeMs: 1, isLink: false }] }))
+  on('fs.stat', (_, e) => ({ value: { size: (files.get(e.path) ?? '').length } as never }))
+}
+
+test('the status dot follows the VoiceMode events and shows idle when voice is off', async ($, on) => {
+  const files = new Map<string, string>([[EVENTS, log('SESSION_START', 'RECORDING_START')]])
+  const { clock } = setup(on, { me: 'A', files })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  playEvents(on, files)
+  playHelper(on)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const word = async () => (await ui.find({ type: 'Box', key: 'status' }))?.text
+  expect(await word()).toMatch(/idle/)
+
+  await ui.press({ key: 'voice' })
+  await clock.advance(800)
+  expect(await word()).toMatch(/listening/)
+
+  files.set(EVENTS, log('TTS_START', 'TTS_PLAYBACK_START'))
+  await clock.advance(800)
+  expect(await word()).toMatch(/speaking/)
+
+  files.set(EVENTS, log('TTS_PLAYBACK_END', 'RECORDING_START', 'RECORDING_END', 'STT_COMPLETE'))
+  await clock.advance(800)
+  expect(await word()).toMatch(/thinking/)
+
+  await ui.press({ key: 'voice' })
+  expect(await word()).toMatch(/idle/)
+  await ui.unmount()
+})
+
+test('the language switch sets the voice, the recognition language, and is saved', async ($, on) => {
+  const files = new Map<string, string>([['/home/.voicemode/voicemode.env', '# VOICEMODE_WHISPER_LANGUAGE=auto\nOTHER=1\n']])
+  const { store } = setup(on, { me: 'A', files })
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  const voices: unknown[] = []
+  on('tool.call', (_, e) => {
+    voices.push((e as Record<string, unknown>).voice)
+    return { result: 'spoke', text: 'spoke' }
+  })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await $.tool.call({ tool: CONVERSE, message: 'hi' })
+
+  await ui.press({ key: 'lang-es' })
+  expect(store.get('lang')).toBe('es')
+  expect(files.get('/home/.voicemode/voicemode.env')).toBe('VOICEMODE_WHISPER_LANGUAGE=es\nOTHER=1\n')
+  await $.tool.call({ tool: CONVERSE, message: 'hola' })
+
+  await ui.press({ key: 'lang-en' })
+  expect(files.get('/home/.voicemode/voicemode.env')).toBe('VOICEMODE_WHISPER_LANGUAGE=en\nOTHER=1\n')
+  await $.tool.call({ tool: CONVERSE, message: 'hi', voice: 'other' })
+
+  expect(voices).toEqual([undefined, 'ef_dora', 'af_bella'])
+  await ui.unmount()
+})
+
+test('Text mode stops voice, tells the agent, and denies converse until Start voice', async ($, on) => {
+  const { ran } = setup(on, { me: 'A' })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  playHelper(on)
+  const submitted: string[] = []
+  on('prompt.submit', (_, e) => {
+    submitted.push(e.text)
+    return { text: '' } as never
+  })
+  on('tool.call', () => ({ result: 'spoke', text: 'spoke' }))
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'text' })).toBeUndefined()
+  await ui.press({ key: 'voice' })
+  expect((await ui.find({ type: 'Button', key: 'text' }))?.text).toMatch(/Text mode/)
+
+  await ui.press({ key: 'text' })
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]).toMatch(/Do not call converse/)
+  expect((await ui.find({ type: 'Button', key: 'voice' }))?.text).toMatch(/Start voice/)
+  expect(await ui.find({ type: 'Button', key: 'text' })).toBeUndefined()
+  expect((await ui.find({ type: 'Box', key: 'text-group' }))?.text).toMatch(/text mode/)
+
+  const denied = await $.tool.call({ tool: CONVERSE, message: 'hi' })
+  expect(denied.deny).toMatch(/Text mode is on/)
+  ran.length = 0
+  await $.turn.complete(END)
+  expect(ran).toEqual([])
+
+  await ui.press({ key: 'voice' })
+  expect(ran).toEqual(['voicemode:converse'])
+  expect((await $.tool.call({ tool: CONVERSE, message: 'hi' })).deny).toBeUndefined()
   await ui.unmount()
 })
