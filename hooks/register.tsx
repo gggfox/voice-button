@@ -7,6 +7,7 @@ import { setEnvLine } from './envfile'
 import { type Lang, langSwitch, readLang, withVoice, writeLang } from './language'
 import { STATUS_MS, readStatus, statusDot } from './status'
 import { TEXT_MODE_DENY, TEXT_MODE_PROMPT, textModeControl } from './textmode'
+import { OwnerChip, RepeatButton, VisualButton, askVisual, readLock, repeatLast } from './extras'
 
 // The slash command to run, without its slash.
 const COMMAND = 'voicemode:converse'
@@ -238,6 +239,14 @@ const startWatch = ($: Ctx) => {
   })
 }
 
+const takeOver = async ($: Ctx) => {
+  await claim($)
+  await freeFloor($)
+  await update($, state, s => ({ ...s, isOn: true, idle: 0, isText: false, status: 'thinking' as const }))
+  startWatch($)
+  void $.command.run({ command: COMMAND })
+}
+
 export const register: Register = on => {
   // The session ends: stop the helper.
   on('session.end', async ($, e, next) => {
@@ -367,7 +376,10 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const { Box, Button } = $.ui.resolve(e)
+    const ui = $.ui.resolve(e)
+    const { Box, Button } = ui
+    const lock = await readLock($)
+    const me = await $.session.id()
 
     return (
       <Box key="bar" alignItems="center" gap="lg" paddingX="sm">
@@ -386,12 +398,7 @@ export const register: Register = on => {
               }
 
               // Take over: this session becomes the owner and gets the voice channel.
-              await claim($)
-              await freeFloor($)
-              await update($, state, s => ({ ...s, isOn: true, idle: 0, isText: false, status: 'thinking' as const }))
-              startWatch($)
-              // This runs the command as if the person typed it.
-              void $.command.run({ command: COMMAND })
+              await takeOver($)
             }}
           />
         </Box>
@@ -440,6 +447,16 @@ export const register: Register = on => {
           await update($, state, s => ({ ...s, isText: true }))
           void $.prompt.submit({ text: TEXT_MODE_PROMPT })
         })}
+        <RepeatButton ui={ui} onPress={() => repeatLast($)} />
+        <VisualButton ui={ui} onPress={() => askVisual($)} />
+        {lock && (
+          <OwnerChip
+            ui={ui}
+            lock={lock}
+            mine={lock.sessionId === me}
+            onTake={() => takeOver($)}
+          />
+        )}
       </Box>
     )
   })
