@@ -12,6 +12,8 @@ export type VoiceButtonState = {
   lang?: 'en' | 'es'
   // True after the person clicks Text mode. VoiceMode calls are denied until the person starts voice again.
   isText?: boolean
+  // True after the person clicks Stop voice. VoiceMode calls are denied until the person starts voice again.
+  isStopped?: boolean
 }
 
 declare module 'claude-code' {

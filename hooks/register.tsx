@@ -6,6 +6,7 @@ import type { Ctx } from './ctx'
 import { setEnvLine } from './envfile'
 import { type Lang, langSwitch, readLang, withVoice, writeLang } from './language'
 import { STATUS_MS, readStatus, statusDot } from './status'
+import { STOP_DENY, STOP_PROMPT } from './stop'
 import { TEXT_MODE_DENY, TEXT_MODE_PROMPT, textModeControl } from './textmode'
 import { OwnerChip, RepeatButton, VisualButton, askVisual, readLock, repeatLast } from './extras'
 
@@ -239,10 +240,17 @@ const startWatch = ($: Ctx) => {
   })
 }
 
+const stopVoice = async ($: Ctx) => {
+  await update($, state, s => ({ ...s, isStopped: true }))
+  await turnOff($)
+  await $.process.run(['voicemode', 'control', 'stop']).catch(() => {})
+  void $.prompt.submit({ text: STOP_PROMPT }).catch(() => {})
+}
+
 const takeOver = async ($: Ctx) => {
   await claim($)
   await freeFloor($)
-  await update($, state, s => ({ ...s, isOn: true, idle: 0, isText: false, status: 'thinking' as const }))
+  await update($, state, s => ({ ...s, isOn: true, idle: 0, isText: false, isStopped: false, status: 'thinking' as const }))
   startWatch($)
   void $.command.run({ command: COMMAND })
 }
@@ -271,7 +279,13 @@ export const register: Register = on => {
       return next(e)
     }
 
-    if ((await read($, state)).isText) {
+    const current = await read($, state)
+
+    if (current.isStopped) {
+      return { deny: STOP_DENY }
+    }
+
+    if (current.isText) {
       return { deny: TEXT_MODE_DENY }
     }
 
@@ -392,7 +406,7 @@ export const register: Register = on => {
             label={isOn ? '⏹ Stop voice' : '🎙 Start voice'}
             onPress={async () => {
               if (isOn) {
-                await turnOff($)
+                await stopVoice($)
 
                 return
               }
