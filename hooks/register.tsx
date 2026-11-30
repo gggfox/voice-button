@@ -360,46 +360,64 @@ export const register: Register = on => {
     const { Box, Button } = $.ui.resolve(e)
 
     return (
-      <Box>
-        <Button
-          key="voice"
-          label={isOn ? '⏹ Stop voice' : '🎙 Start voice'}
-          onPress={async () => {
-            if (isOn) {
-              await turnOff($)
-
-              return
-            }
-
-            // Take over: this session becomes the owner and gets the voice channel.
-            await claim($)
-            await freeFloor($)
-            await update($, state, () => ({ isOn: true, idle: 0 }))
-            startWatch($)
-            // This runs the command as if the person typed it.
-            void $.command.run({ command: COMMAND })
-          }}
-        />
-        <Button
-          key="slower"
-          label="−"
-          onPress={async () => writeSpeed($, clampSpeed(((await readSpeed($)) ?? 1) - SPEED_STEP))}
-        />
-        <Button key="speed" label={`${speed}x`} onPress={async () => writeSpeed($, 1)} />
-        <Button
-          key="faster"
-          label="+"
-          onPress={async () => writeSpeed($, clampSpeed(((await readSpeed($)) ?? 1) + SPEED_STEP))}
-        />
-        {isOn && (
+      <Box key="bar" alignItems="center" gap="lg" paddingX="sm">
+        <Box key="voice-group" alignItems="center">
           <Button
-            key="skip"
-            label="⏭ Skip"
+            key="voice"
+            variant={isOn ? 'secondary' : 'primary'}
+            hover={{ bold: true }}
+            label={isOn ? '⏹ Stop voice' : '🎙 Start voice'}
             onPress={async () => {
-              // Cut the speech now. VoiceMode starts to listen. This is the manual barge-in.
-              await $.process.run(['voicemode', 'control', 'skip-forward']).catch(() => {})
+              if (isOn) {
+                await turnOff($)
+
+                return
+              }
+
+              // Take over: this session becomes the owner and gets the voice channel.
+              await claim($)
+              await freeFloor($)
+              await update($, state, () => ({ isOn: true, idle: 0 }))
+              startWatch($)
+              // This runs the command as if the person typed it.
+              void $.command.run({ command: COMMAND })
             }}
           />
+        </Box>
+        <Box
+          key="speed-group"
+          alignItems="center"
+          gap={0}
+          borderStyle="round"
+          borderColor="promptBorder"
+          hover={{ borderColor: 'suggestion' }}
+        >
+          <Button
+            key="slower"
+            label="−"
+            hover={{ bold: true }}
+            onPress={async () => writeSpeed($, clampSpeed(((await readSpeed($)) ?? 1) - SPEED_STEP))}
+          />
+          <Button key="speed" label={`${speed}x`} hover={{ bold: true }} onPress={async () => writeSpeed($, 1)} />
+          <Button
+            key="faster"
+            label="+"
+            hover={{ bold: true }}
+            onPress={async () => writeSpeed($, clampSpeed(((await readSpeed($)) ?? 1) + SPEED_STEP))}
+          />
+        </Box>
+        {isOn && (
+          <Box key="skip-group" alignItems="center">
+            <Button
+              key="skip"
+              label="⏭ Skip"
+              hover={{ bold: true }}
+              onPress={async () => {
+                // Cut the speech now. VoiceMode starts to listen. This is the manual barge-in.
+                await $.process.run(['voicemode', 'control', 'skip-forward']).catch(() => {})
+              }}
+            />
+          </Box>
         )}
       </Box>
     )
