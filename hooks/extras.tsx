@@ -84,7 +84,7 @@ export function RepeatButton({ ui, onPress }: { ui: Ui; onPress: () => void }) {
 export function VisualButton({ ui, onPress }: { ui: Ui; onPress: () => void }) {
   return (
   <ui.Box key="visual-group" alignItems="center">
-    <ui.Button key="visual" label="🖼 Make it visual" hover={{ bold: true }} onPress={onPress} />
+    <ui.Button key="visual" label="🖼 Visual" hover={{ bold: true }} onPress={onPress} />
   </ui.Box>
   )
 }
@@ -94,7 +94,7 @@ export function OwnerChip({ ui, lock, mine, onTake }: { ui: Ui; lock: Lock; mine
   <ui.Box key="owner-group" alignItems="center">
     <ui.Button
       key="owner"
-      label={mine ? `🎙 Voice: ${lock.name} (this session)` : `🔒 Voice: ${lock.name}. Take over`}
+      label={mine ? `🎙 ${lock.name} (this session)` : `🔒 ${lock.name}. Take over`}
       hover={{ bold: true }}
       onPress={mine ? () => {} : onTake}
     />

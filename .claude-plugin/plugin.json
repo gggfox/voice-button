@@ -1,6 +1,6 @@
 {
   "name": "voice-button",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "One-click button above the prompt that starts a VoiceMode conversation and keeps it listening.",
   "license": "MIT",
   "types": "./types/index.d.ts"
