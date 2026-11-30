@@ -21,15 +21,6 @@ const CONCH_FILE = '.voicemode/conch'
 // The barge-in helper, relative to the plugin folder.
 const BARGEIN_SCRIPT = 'bargein/run.sh'
 
-// Speech speed. VoiceMode accepts 0.25 to 4.0. One press moves the speed by one step.
-const SPEED_MIN = 0.25
-const SPEED_MAX = 4
-const SPEED_STEP = 0.25
-const SPEED_KEY = 'speed'
-// VoiceMode reads this variable at server start. The mod also sends the speed on each converse call.
-const SPEED_VAR = 'VOICEMODE_TTS_SPEED'
-const ENV_FILE = '.voicemode/voicemode.env'
-
 type Owner = { sessionId: string; at: number }
 
 const state = atom({ plugin: 'voice-button', key: 'voice' } as const, {
@@ -82,35 +73,6 @@ const unclaim = async ($: Ctx) => {
 
   if (owner?.sessionId === (await $.session.id())) {
     await $.store.delete(OWNER_KEY)
-  }
-}
-
-// Clamp a speed to the VoiceMode range. Round to the step size.
-const clampSpeed = (value: number) =>
-  Math.min(SPEED_MAX, Math.max(SPEED_MIN, Math.round(value / SPEED_STEP) * SPEED_STEP))
-
-// The speed that the person chose. Undefined when the person chose none.
-const readSpeed = async ($: Ctx): Promise<number | undefined> => {
-  const value = await $.store.get(SPEED_KEY)
-
-  return typeof value === 'number' && Number.isFinite(value) ? clampSpeed(value) : undefined
-}
-
-// Save the speed for all sessions. Write it to the VoiceMode config file for the next server start.
-const writeSpeed = async ($: Ctx, speed: number) => {
-  await $.store.set(SPEED_KEY, speed)
-  await update($, state, s => ({ ...s, speed }))
-
-  try {
-    const path = `${await $.env.get('HOME')}/${ENV_FILE}`
-    const line = `${SPEED_VAR}=${speed}`
-    const text = await $.fs.read(path).catch(() => '')
-    const pattern = new RegExp(`^\\s*#?\\s*${SPEED_VAR}=.*$`, 'm')
-    const next = pattern.test(text) ? text.replace(pattern, line) : `${text.replace(/\n*$/, '\n')}${line}\n`
-
-    await $.fs.write(path, next)
-  } catch {
-    // The config file is not writable. The converse hook still sets the speed.
   }
 }
 
@@ -259,13 +221,6 @@ export const register: Register = on => {
       return next(e)
     }
 
-    // Add the chosen speed when the call has no speed of its own.
-    const chosen = await readSpeed($)
-
-    if (chosen !== undefined && (e as Record<string, unknown>).speed === undefined) {
-      e = { ...e, speed: chosen } as typeof e
-    }
-
     if (await isTaken($)) {
       // Another session owns the voice channel. This session must not use the microphone.
       await update($, state, () => ({ isOn: false, idle: 0 }))
@@ -350,7 +305,6 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const current = await read($, state)
     const isOn = current.isOn && !(await isTaken($))
-    const speed = (await readSpeed($)) ?? 1
 
     // Hide the row during a survey. Hide it during a turn unless voice is on.
     if (e.props.hasSurvey || (e.props.isWorking && !isOn)) {
@@ -379,17 +333,6 @@ export const register: Register = on => {
             // This runs the command as if the person typed it.
             void $.command.run({ command: COMMAND })
           }}
-        />
-        <Button
-          key="slower"
-          label="−"
-          onPress={async () => writeSpeed($, clampSpeed(((await readSpeed($)) ?? 1) - SPEED_STEP))}
-        />
-        <Button key="speed" label={`${speed}x`} onPress={async () => writeSpeed($, 1)} />
-        <Button
-          key="faster"
-          label="+"
-          onPress={async () => writeSpeed($, clampSpeed(((await readSpeed($)) ?? 1) + SPEED_STEP))}
         />
         {isOn && (
           <Button

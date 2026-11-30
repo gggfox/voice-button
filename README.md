@@ -116,12 +116,3 @@ A `converse` call that already listens in session A ends by itself at its own ti
 ## License
 
 MIT
-
-## Speech speed
-
-The bar shows three speed controls: "−", the speed (for example "1.5x"), and "+".
-
-1. Press "−" or "+" to change the speed by 0.25. The range is 0.25 to 4.0.
-2. Press the speed label to reset it to 1x.
-3. The mod adds the speed to each `converse` call that has no `speed` of its own. No restart is needed.
-4. The mod also writes `VOICEMODE_TTS_SPEED` to `~/.voicemode/voicemode.env`. VoiceMode reads it at the next server start.

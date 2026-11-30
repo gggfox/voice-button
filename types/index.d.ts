@@ -4,8 +4,6 @@ export type VoiceButtonState = {
   isOn: boolean
   // Auto-restarts since the last time the person was heard.
   idle: number
-  // The speech speed that the person chose. A change makes the bar draw again.
-  speed?: number
 }
 
 declare module 'claude-code' {
