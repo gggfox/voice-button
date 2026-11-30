@@ -314,3 +314,17 @@ test('the Skip button shows while voice is on and cuts the speech', async ($, on
   expect(await ui.find({ type: 'Button', key: 'skip' })).toBeUndefined()
   await ui.unmount()
 })
+
+test('the row stays during a turn after Stop voice', async ($, on) => {
+  setup(on, { me: 'A' })
+  on('command.register', () => ({ value: { command: 'x' } }))
+
+  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, isWorking: true }, surface: 'desktop' })
+
+  // Start and then stop while a turn runs: the row and the Start button stay.
+  await ui.press({ key: 'voice' })
+  expect((await ui.find({ type: 'Button', key: 'voice' }))?.text).toMatch(/Stop voice/)
+  await ui.press({ key: 'voice' })
+  expect((await ui.find({ type: 'Button', key: 'voice' }))?.text).toMatch(/Start voice/)
+  await ui.unmount()
+})
