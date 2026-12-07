@@ -24,7 +24,7 @@ const END = { turnId: 't1', answer: 'ok', reason: 'answer', isAborted: false, du
 // Make a test session: its id, an optional lock file, and a record of the commands that ran.
 const setup = (
   on: On,
-  options: { me: string; owner?: string; lock?: string; env?: Record<string, string>; files?: Map<string, string>; replayFails?: boolean },
+  options: { me: string; owner?: string; lock?: string; env?: Record<string, string>; files?: Map<string, string>; replayFails?: boolean; failing?: string[]; cannotStart?: string[] },
 ) => {
   const clock = mock.clock(on)
   // The shared store. Tests change it to play another session.
@@ -53,7 +53,14 @@ const setup = (
   )
   on('process.run', (_, e) => {
     released.push([...e.argv])
-    return { value: { exitCode: options.replayFails && e.argv[2] === 'skip-back' ? 1 : 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const line = e.argv.join(' ')
+
+    if (options.cannotStart?.some(prefix => line.startsWith(prefix))) {
+      return { deny: 'no voicemode' }
+    }
+
+    const fails = options.failing?.some(prefix => line.startsWith(prefix)) === true
+    return { value: { exitCode: fails || (options.replayFails && e.argv[2] === 'skip-back') ? 1 : 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('command.run', (_, e) => {
     ran.push(e.command)
@@ -535,4 +542,164 @@ test('the owner chip is hidden when no session holds the channel', async ($, on)
   const bare = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await bare.find({ type: 'Button', key: 'owner' })).toBeUndefined()
   await bare.unmount()
+})
+
+const watchMessages = (on: On) => {
+  const toasts: string[] = []
+  const logs: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push((e as { text?: string; message?: string }).text ?? (e as { message?: string }).message ?? '')
+    return { value: undefined } as never
+  })
+  on('ui.log', (_, e) => {
+    logs.push((e as { text?: string; message?: string }).text ?? (e as { message?: string }).message ?? '')
+    return { value: undefined } as never
+  })
+
+  return { toasts, logs }
+}
+
+const FIX = /VOICEMODE_CONTROL_CHANNEL_ENABLED=true/
+
+test('the Skip button shows a message when the command fails', async ($, on) => {
+  const { toasts, logs } = watchMessages(on)
+  setup(on, { me: 'A', failing: ['voicemode control skip-forward'] })
+  playHelper(on)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await ui.press({ key: 'skip' })
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(/skip/i)
+  expect(toasts[0]).toMatch(FIX)
+  expect(logs.join('\n')).toMatch(/skip-forward/)
+  await ui.unmount()
+})
+
+test('the Skip button shows a message when the command cannot start', async ($, on) => {
+  const { toasts } = watchMessages(on)
+  setup(on, { me: 'A', cannotStart: ['voicemode control skip-forward'] })
+  playHelper(on)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await ui.press({ key: 'skip' })
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(FIX)
+  await ui.unmount()
+})
+
+test('the Skip button shows no message when the command works', async ($, on) => {
+  const { toasts } = watchMessages(on)
+  setup(on, { me: 'A' })
+  playHelper(on)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await ui.press({ key: 'skip' })
+  expect(toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('Stop voice shows a message when the stop command fails', async ($, on) => {
+  const { toasts, logs } = watchMessages(on)
+  setup(on, { me: 'A', failing: ['voicemode control stop'] })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  playHelper(on)
+  on('prompt.submit', () => ({ text: '' }) as never)
+  on('tool.call', () => ({ result: 'spoke', text: 'spoke' }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await ui.press({ key: 'voice' })
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(/stop/i)
+  expect(toasts[0]).toMatch(FIX)
+  expect(logs.join('\n')).toMatch(/control stop/)
+  expect((await ui.find({ type: 'Button', key: 'voice' }))?.text).toMatch(/Start voice/)
+  await ui.unmount()
+})
+
+test('Stop voice shows no message when the stop command works', async ($, on) => {
+  const { toasts } = watchMessages(on)
+  setup(on, { me: 'A' })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  playHelper(on)
+  on('prompt.submit', () => ({ text: '' }) as never)
+  on('tool.call', () => ({ result: 'spoke', text: 'spoke' }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'voice' })
+  await ui.press({ key: 'voice' })
+  expect(toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('Repeat shows a message when the spoken fallback fails', async ($, on) => {
+  const day = new Date(1_700_000_000_000).toISOString().slice(0, 10)
+  const log = JSON.stringify({ type: 'tts', text: 'secret words of the reply' })
+  const { toasts, logs } = watchMessages(on)
+  const { clock } = setup(on, {
+    me: 'A',
+    replayFails: true,
+    failing: ['voicemode converse'],
+    files: new Map([[`/home/.voicemode/logs/conversations/exchanges_${day}.jsonl`, log]]),
+  })
+  clock.set?.(1_700_000_000_000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'repeat' })
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(/repeat/i)
+  expect(toasts.join(' ') + logs.join(' ')).not.toMatch(/secret words/)
+  expect(logs.join('\n')).toMatch(/exit code 1/)
+  await ui.unmount()
+})
+
+test('Repeat shows a message when the spoken fallback cannot start', async ($, on) => {
+  const day = new Date(1_700_000_000_000).toISOString().slice(0, 10)
+  const log = JSON.stringify({ type: 'tts', text: 'last reply' })
+  const { toasts } = watchMessages(on)
+  const { clock } = setup(on, {
+    me: 'A',
+    replayFails: true,
+    cannotStart: ['voicemode converse'],
+    files: new Map([[`/home/.voicemode/logs/conversations/exchanges_${day}.jsonl`, log]]),
+  })
+  clock.set?.(1_700_000_000_000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'repeat' })
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(/repeat/i)
+  await ui.unmount()
+})
+
+test('the speed buttons show a message when the config file cannot be written', async ($, on) => {
+  const { toasts } = watchMessages(on)
+  const files = new Map<string, string>([['/home/.voicemode/voicemode.env', 'OTHER=1\n']])
+  const { store } = setup(on, { me: 'A', files })
+  on('fs.write', () => ({ deny: 'read only' }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'faster' })
+  expect(store.get('speed')).toBe(1.25)
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatch(/voicemode\.env/)
+  await ui.unmount()
+})
+
+test('the speed buttons show no message when the config file is written', async ($, on) => {
+  const { toasts } = watchMessages(on)
+  const files = new Map<string, string>([['/home/.voicemode/voicemode.env', 'OTHER=1\n']])
+  setup(on, { me: 'A', files })
+  on('fs.write', (_, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+
+  await ui.press({ key: 'faster' })
+  expect(toasts).toEqual([])
+  await ui.unmount()
 })
