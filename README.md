@@ -84,16 +84,6 @@ Set these environment variables before you start Claude Code.
 1. Set `VOICE_BUTTON_BARGEIN=off` and restart Claude Code. The mod does not start the helper.
 2. Or remove `VOICEMODE_CONTROL_CHANNEL_ENABLED=true` from `~/.voicemode/voicemode.env` and reconnect VoiceMode.
 
-### Tests
-
-Run the helper tests with the VoiceMode Python:
-
-```
-~/.local/share/uv/tools/voice-mode/bin/python -m unittest discover -s bargein
-```
-
-The tests use no microphone. The speech test uses the macOS `say` command.
-
 ## Take over from another session
 
 Only one session uses the microphone. When you click "🎙 Start voice" in session B while session A runs voice mode, session B takes over.
@@ -112,6 +102,78 @@ A `converse` call that already listens in session A ends by itself at its own ti
 - Voice mode turns off after two restarts with no speech heard.
 - The mod does not restart for subagent turns.
 - The barge-in helper stops in each of these cases.
+
+## Tests
+
+The repo has two test suites. Each suite has its own command.
+
+| Suite | Files | Runs in CI |
+| --- | --- | --- |
+| Python | `bargein/test_bargein.py` | Yes (`.github/workflows/test.yml`) |
+| TypeScript | `hooks/register.test.tsx` | No. See "Why TypeScript is not in CI". |
+
+The tests use no microphone and no VoiceMode server.
+
+### Python tests
+
+Prerequisite: Python 3.10 or newer. The file `bargein/bargein.py` sets this minimum in its `requires-python` header. The tests use only the standard library.
+
+1. Go to the folder of the repo.
+2. Run this command:
+
+   ```
+   python3 -I -m unittest discover -s bargein -v
+   ```
+
+The result is `OK`. Without extra packages, 19 tests run and 2 skip.
+
+The 2 tests skip for these reasons:
+
+| Test | Skip reason |
+| --- | --- |
+| `test_real_vad_ignores_silence_and_steady_tone_is_gated_by_level` | The package `webrtcvad` is not installed. |
+| `test_real_speech_triggers_and_quiet_copy_does_not` | It needs `webrtcvad` and the macOS `say` command. |
+
+To run the first test, install the package before you run the command: `python3 -m pip install webrtcvad-wheels==2.0.14.post1`. This is the package that the script header of `bargein/bargein.py` names. CI installs it. The second test needs macOS, so it skips on the CI runner (Linux). It runs on a Mac with the package installed.
+
+### TypeScript tests
+
+The file `hooks/register.test.tsx` imports its kit from `claude-code/testing`. The `claude` command provides this kit. No `package.json` or npm package has it.
+
+Prerequisite: the Claude Code CLI (`claude`). The command `claude plugin test` runs the tests. This check used version 2.1.332.
+
+1. Go to the folder of the repo.
+2. Run this command:
+
+   ```
+   claude plugin test .
+   ```
+
+The command runs each `*.test.ts` and `*.test.tsx` file in a child process. It exits with 1 when a test fails.
+
+Checked on a clean clone, with an empty home folder and no login: all tests of `hooks/register.test.tsx` pass.
+
+### Type check (`tsc`)
+
+`tsconfig.json` extends `./.claude-plugin/types/tsconfig.json`. The `.gitignore` file ignores that folder, so a clone does not have it.
+
+Claude Code writes the folder. It writes `.claude-plugin/types/` (a `tsconfig.json` and the types for `claude-code`, `claude-code-tools` and `claude-code-mcp`) beside the mod each time a session loads the mod from a local folder that you own. The first line of each file names the Claude Code version that wrote it. The commands `claude plugin test .` and `claude plugin validate .` do not write it. TypeScript 5.4 or newer reads these files.
+
+Without the folder, `tsc -p .` fails with `TS5083: Cannot read file '.claude-plugin/types/tsconfig.json'`.
+
+To type check on your computer:
+
+1. Load the mod in a Claude Code session from a local folder, so Claude Code writes the types.
+2. Run `npx -p typescript@5.9 tsc -p .`.
+
+### Why TypeScript is not in CI
+
+CI does not run the TypeScript suite and does not run `tsc`. The reasons:
+
+- The tests need the `claude` CLI. The repo does not state a CLI version.
+- The type check needs files that only a Claude Code session writes. They are not in the repo.
+
+CI must not fake these. A follow-up issue tracks them.
 
 ## License
 
