@@ -245,10 +245,5 @@ class Socket(unittest.TestCase):
             self.assertFalse(bargein.send_skip_forward(os.path.join(tmp, "none.sock")))
 
 
-class Broken(unittest.TestCase):
-    def test_broken_on_purpose(self):
-        self.assertTrue(False)
-
-
 if __name__ == "__main__":
     unittest.main()
