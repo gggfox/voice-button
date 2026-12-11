@@ -1,3 +1,4 @@
+import { runVoicemode } from './command'
 import type { Ctx } from './ctx'
 
 type Ui = ReturnType<Ctx['ui']['resolve']>
@@ -63,7 +64,12 @@ export async function repeatLast($: Ctx) {
   const text = await lastSpokenText($)
 
   if (text) {
-    await $.process.run(['voicemode', 'converse', '--skip-stt', '-m', text]).catch(() => {})
+    await runVoicemode(
+      $,
+      ['voicemode', 'converse', '--skip-stt', '-m', text],
+      'converse --skip-stt',
+      'Repeat failed. VoiceMode could not speak the reply. Check that VoiceMode runs.',
+    )
   } else {
     $.ui.toast('No reply to repeat.')
   }

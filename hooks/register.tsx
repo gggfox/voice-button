@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { VoiceButtonState } from '../types'
+import { CONTROL_FIX, runVoicemode } from './command'
 import type { Ctx } from './ctx'
 import { setEnvLine } from './envfile'
 import { type Lang, langSwitch, readLang, withVoice, writeLang } from './language'
@@ -104,7 +105,10 @@ const writeSpeed = async ($: Ctx, speed: number) => {
   await $.store.set(SPEED_KEY, speed)
   await update($, state, s => ({ ...s, speed }))
 
-  await setEnvLine($, SPEED_VAR, speed)
+  if (!(await setEnvLine($, SPEED_VAR, speed))) {
+    $.ui.log('VoiceMode config file not written: speed.', { to: 'debug' })
+    $.ui.toast('Speed changed for this session. VoiceMode could not save it to ~/.voicemode/voicemode.env.')
+  }
 }
 
 // Clear the VoiceMode lock when another Claude session holds it.
@@ -243,7 +247,12 @@ const startWatch = ($: Ctx) => {
 const stopVoice = async ($: Ctx) => {
   await update($, state, s => ({ ...s, isStopped: true }))
   await turnOff($)
-  await $.process.run(['voicemode', 'control', 'stop']).catch(() => {})
+  await runVoicemode(
+    $,
+    ['voicemode', 'control', 'stop'],
+    'control stop',
+    `Stop voice did not cut the speech. ${CONTROL_FIX}`,
+  )
   void $.prompt.submit({ text: STOP_PROMPT }).catch(() => {})
 }
 
@@ -451,7 +460,12 @@ export const register: Register = on => {
               hover={{ bold: true }}
               onPress={async () => {
                 // Cut the speech now. VoiceMode starts to listen. This is the manual barge-in.
-                await $.process.run(['voicemode', 'control', 'skip-forward']).catch(() => {})
+                await runVoicemode(
+                  $,
+                  ['voicemode', 'control', 'skip-forward'],
+                  'control skip-forward',
+                  `Skip did not cut the speech. ${CONTROL_FIX}`,
+                )
               }}
             />
           </Box>
